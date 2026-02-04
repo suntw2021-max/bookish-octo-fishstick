@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>阿笙反波胆社群｜盘口赔率→比分概率（0-0～3-3）</title>
+
+  <style>
+    :root { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans SC", Arial, sans-serif; }
+    body { margin: 20px; line-height: 1.4; }
+    h1 { font-size: 18px; margin: 0 0 8px; }
+    h2 { font-size: 14px; margin: 0 0 10px; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+    .muted { color: #666; font-size: 12px; }
+    label { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 8px 0; }
+    input { padding: 8px; border-radius: 8px; border: 1px solid #ccc; }
+    button { padding: 10px 12px; border: 0; border-radius: 10px; cursor: pointer; }
+    .btnRow { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .pill { display:inline-block; padding: 2px 8px; border-radius: 999px; border: 1px solid #ddd; font-size: 12px; }
+    .warn { background: #fff4e5; border: 1px solid #ffd39c; padding: 10px; border-radius: 10px; }
+    .ok { background: #f2fff2; border: 1px solid #bfe6bf; padding: 10px; border-radius: 10px; }
+    .small { font-size: 12px; }
+    .kpi { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .kpi div { border: 1px dashed #ccc; border-radius: 10px; padding: 10px; }
+    .kpi b { font-size: 16px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border: 1px solid #e5e5e5; padding: 8px; text-align: center; }
+    th { background: #fafafa; position: sticky; top: 0; }
+    .gridWrap { overflow: auto; max-height: 360px; border-radius: 10px; border: 1px solid #eee; }
+    .right { text-align:right; }
+    .checkrow{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+    .checkrow input{width:auto}
+    hr { border:none; border-top:1px solid #eee; margin:12px 0; }
+    a { color: inherit; }
+    .topbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+    .links { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+    .linkBtn {
+      display:inline-block; text-decoration:none;
+      padding:10px 12px; border-radius:10px; border:1px solid #ddd;
+      background:#fff; font-size:12px;
+    }
+    .linkBtn:hover { background:#f7f7f7; }
+    .rules ul { margin: 8px 0 0 18px; padding:0; }
+    .rules li { margin: 6px 0; }
+  </style>
+
+  <!-- =========================
+       7天倒计时 + 防时间回调 + 右下角显示剩余时间
+       （离线可用；首次打开开始计时）
+       ========================= -->
+  <script>
+  (function(){
+    const TRIAL_DAYS = 7;
+
+    const START_KEY = "trial_start_time_aseng_v1";
+    const LAST_KEY  = "trial_last_seen_aseng_v1";
+    const GRACE_MS  = 2 * 60 * 1000; // 容忍2分钟，避免睡眠唤醒/校时误判
+
+    function lockPage(reason){
+      const html = `
+        <div style="max-width:760px;margin:12vh auto;padding:18px;border:1px solid #ddd;border-radius:12px;
+                    font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans SC',Arial;line-height:1.6;text-align:center;">
+          <div style="font-size:20px;font-weight:700;margin-bottom:10px;">⛔ 页面无法打开</div>
+          <div style="margin-bottom:10px;">原因：${reason}</div>
+          <div style="color:#666;font-size:12px;text-align:left;display:inline-block;">
+            处理建议：<br>
+            1) 关闭页面后重新打开<br>
+            2) 不要清除该页面的网站数据 / 不要更换浏览器（否则可能重新计时）<br>
+            3) 如需继续试用，请联系阿笙索取新网页
+          </div>
+        </div>
+      `;
+      if (document.body) document.body.innerHTML = html;
+      else document.documentElement.innerHTML = html;
+      throw new Error("LOCKED: " + reason);
+    }
+
+    function ensureBadge(){
+      let badge = document.getElementById("trialTimerBadge");
+      if (badge) return badge;
+
+      badge = document.createElement("div");
+      badge.id = "trialTimerBadge";
+      badge.style.cssText = `
+        position:fixed; right:15px; bottom:15px; z-index:999999;
+        background:rgba(0,0,0,.88); color:#fff;
+        padding:10px 12px; border-radius:10px;
+        font-size:13px; line-height:1.35;
+        font-family:system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans SC',Arial;
+        box-shadow:0 6px 18px rgba(0,0,0,.18);
+      `;
+      badge.textContent = "试用检查中…";
+      (document.body || document.documentElement).appendChild(badge);
+      return badge;
+    }
+
+    function fmtRemain(ms){
+      const totalSec = Math.max(0, Math.floor(ms / 1000));
+      const d = Math.floor(totalSec / 86400);
+      const h = Math.floor((totalSec % 86400) / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      return `${d}天 ${h}小时 ${m}分 ${s}秒`;
+    }
+
+    function startTrialGate(){
+      const badge = ensureBadge();
+
+      // localStorage 可用性检测（某些环境 file:// 可能限制）
+      try {
+        localStorage.setItem("__ls_test__", "1");
+        localStorage.removeItem("__ls_test__");
+      } catch (e) {
+        badge.textContent = "⚠️ 当前浏览器/模式不允许本地存储，倒计时功能无法运行";
+        return;
+      }
+
+      const now = Date.now();
+
+      let start = localStorage.getItem(START_KEY);
+      if (!start){
+        start = String(now);
+        localStorage.setItem(START_KEY, start);
+      }
+      start = parseInt(start, 10);
+
+      const expire = start + TRIAL_DAYS * 24 * 60 * 60 * 1000;
+
+      // 初次防回调
+      const lastSeenRaw = localStorage.getItem(LAST_KEY);
+      if (lastSeenRaw){
+        const lastSeen = parseInt(lastSeenRaw, 10);
+        if (Number.isFinite(lastSeen) && (now + GRACE_MS) < lastSeen){
+          lockPage("检测到系统时间回调（时间异常）");
+        }
+      }
+      localStorage.setItem(LAST_KEY, String(now));
+
+      function tick(){
+        const cur = Date.now();
+
+        // 即时防回调
+        const last = parseInt(localStorage.getItem(LAST_KEY) || String(cur), 10);
+        if (cur + GRACE_MS < last){
+          lockPage("检测到系统时间回调（时间异常）");
+        }
+        localStorage.setItem(LAST_KEY, String(cur));
+
+        const remain = expire - cur;
+        if (remain <= 0){
+          lockPage("试用已到期，请联系阿笙索取新网页");
+          return;
+        }
+        badge.textContent = `试用剩余 ${fmtRemain(remain)}`;
+      }
+
+      tick();
+      setInterval(tick, 1000);
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startTrialGate, { once: true });
+    } else {
+      startTrialGate();
+    }
+  })();
+  </script>
+</head>
+
+<body>
+  <div class="topbar">
+    <div>
+      <h1>阿笙反波胆社群｜盘口赔率 → 比分概率（0-0～3-3）</h1>
+      <div class="muted">离线版：用 Poisson(λ主, λ客) 拟合市场隐含概率（去水），输出比分概率分布（仅演示 0-0～3-3）。</div>
+    </div>
+    <div class="links">
+      <a class="linkBtn" href="https://ptapk.potato.im/android/latest.apk" target="_blank" rel="noreferrer">Potato 安卓下载</a>
+      <a class="linkBtn" href="https://8vunj7t.zxhb7.com/a6bWCaMDO4C34kKrlgvoM?ref=aHR0cHM6Ly9tLnBvdGF0bzE1OC5vcmcv" target="_blank" rel="noreferrer">Potato 苹果下载</a>
+      <a class="linkBtn" href="https://m1.rm52367top.shop/register.php?code=RMPK777" target="_blank" rel="noreferrer">平台注册</a>
+    </div>
+  </div>
+
+  <div class="card rules" style="margin-top:14px;">
+    <h2>规则说明（请先读）</h2>
+    <ul class="small">
+      <li>本工具为<strong>试用版（7天）</strong>：试用到期后请联系阿笙索取新的网页版本。只要账户内有资金即可继续使用。</li>
+      <li>本工具根据盘口隐含概率反推比分分布，属于<strong>分析理论演算</strong>，请自行斟酌参考。</li>
+      <li>任何“低概率”并不等于“不可能”——只要有概率，就都有可能发生。</li>
+      <li>💬 正式社群聊天软件：Potato Chat（注册需准备邮箱收验证码）；➕ 搜索添加：<strong>rm168</strong></li>
+      <li>1/9 更新🔄（下载与注册链接在页面右上方按钮）</li>
+    </ul>
+  </div>
+
+  <div class="row" style="margin-top:14px;">
+    <div class="card">
+      <h2>输入盘口赔率</h2>
+
+      <div class="warn small" id="msgBox" style="display:none;"></div>
+
+      <label>
+        <span>主胜 (1)</span>
+        <input id="oddsH" type="number" step="0.01" min="1.01" value="2.10">
+      </label>
+      <label>
+        <span>平局 (X)</span>
+        <input id="oddsD" type="number" step="0.01" min="1.01" value="3.30">
+      </label>
+      <label>
+        <span>客胜 (2)</span>
+        <input id="oddsA" type="number" step="0.01" min="1.01" value="3.40">
+      </label>
+
+      <hr>
+
+      <label>
+        <span>大小球盘口 (O/U)</span>
+        <input id="ouLine" type="number" step="0.25" value="2.5">
+      </label>
+      <label>
+        <span>大 (Over) 赔率</span>
+        <input id="oddsOver" type="number" step="0.01" min="1.01" value="1.95">
+      </label>
+      <label>
+        <span>小 (Under) 赔率</span>
+        <input id="oddsUnder" type="number" step="0.01" min="1.01" value="1.90">
+      </label>
+
+      <div class="checkrow">
+        <label style="grid-template-columns:auto 1fr; margin:0;">
+          <input id="useAh" type="checkbox">
+          <span>纳入让球盘口（更贴近强弱差，可选）</span>
+        </label>
+        <span class="muted">深盘/强队盘建议勾选</span>
+      </div>
+
+      <div id="ahBox" style="display:none; margin-top:8px;">
+        <label>
+          <span>让球盘口（主队）</span>
+          <input id="ahLine" type="number" step="0.25" value="-1.5">
+        </label>
+        <label>
+          <span>让球 主 赔率</span>
+          <input id="oddsAhHome" type="number" step="0.01" min="1.01" value="1.96">
+        </label>
+        <label>
+          <span>让球 客 赔率</span>
+          <input id="oddsAhAway" type="number" step="0.01" min="1.01" value="1.82">
+        </label>
+        <div class="muted small">
+          盘口填法：主队 -1.5 代表主队让 1.5；主队 +0.25 代表主队受让 0.25。<br>
+          若你是香港盘（0.96 这种），请先 +1 转十进制（例 0.96 → 1.96）。
+        </div>
+      </div>
+
+      <div class="btnRow" style="margin-top:12px;">
+        <button id="runBtn">计算比分概率</button>
+        <button id="demoBtn" type="button">填入示例（1.22 / -1.5 / 大小3）</button>
+        <span class="pill" id="statusPill">未计算</span>
+      </div>
+
+      <div class="kpi" id="kpiBox" style="display:none;">
+        <div>
+          <div class="muted">拟合结果</div>
+          <div><b>λ主</b> = <span id="lamH">-</span></div>
+          <div><b>λ客</b> = <span id="lamA">-</span></div>
+          <div class="muted">总进球均值 ≈ <span id="lamSum">-</span></div>
+        </div>
+        <div>
+          <div class="muted">对齐程度（越小越好）</div>
+          <div><b>Loss</b> = <span id="loss">-</span></div>
+          <div class="muted">（1X2 + 大小球 + 可选让球）</div>
+        </div>
+      </div>
+
+      <div class="card ok small" id="targetsBox" style="display:none; margin-top:12px;">
+        <div><b>盘口隐含概率（已去水）</b></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+          <div>1X2：主 <span id="pH">-</span>｜平 <span id="pD">-</span>｜客 <span id="pA">-</span></div>
+          <div>O/U<span id="ouLineShow">-</span>：大 <span id="pOver">-</span>｜小 <span id="pUnder">-</span></div>
+        </div>
+        <div id="ahTargets" style="margin-top:6px; display:none;">
+          让球<span id="ahLineShow">-</span>：主 <span id="pAhHome">-</span>｜客 <span id="pAhAway">-</span>
+        </div>
+      </div>
+
+      <div class="muted small" style="margin-top:10px;">
+        注：1X2 + 大小球足以反推 λ主/λ客；让球是额外约束，深盘场景更稳。
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>最不容易出现的比分（0-0～3-3）</h2>
+      <div class="gridWrap">
+        <table>
+          <thead>
+            <tr>
+              <th class="right">排名</th>
+              <th>比分</th>
+              <th>概率</th>
+            </tr>
+          </thead>
+          <tbody id="rareList">
+            <tr><td colspan="3" class="muted">请先计算</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <hr>
+
+      <h2>比分矩阵（主 0~3 × 客 0~3）</h2>
+      <div class="gridWrap">
+        <table>
+          <thead id="matrixHead"></thead>
+          <tbody id="matrixBody"></tbody>
+        </table>
+      </div>
+
+      <div class="muted small" style="margin-top:10px;">
+        矩阵为“精确比分”概率。排序列表只在 0-0～3-3 区间内比较高低。
+      </div>
+    </div>
+  </div>
+
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+
+  function showMsg(text){
+    const box = $("msgBox");
+    box.style.display = "block";
+    box.textContent = text;
+  }
+  function clearMsg(){
+    const box = $("msgBox");
+    box.style.display = "none";
+    box.textContent = "";
+  }
+
+  // odds -> implied prob, then normalize (de-vig)
+  function impliedProb(odds){ return 1 / odds; }
+  function normalizeProbs(arr){
+    const s = arr.reduce((a,b)=>a+b,0);
+    return arr.map(x => x/s);
+  }
+
+  // Poisson helpers
+  function factorial(n){
+    let r = 1;
+    for(let i=2;i<=n;i++) r *= i;
+    return r;
+  }
+  function poissonPmf(k, lambda){
+    return Math.exp(-lambda) * Math.pow(lambda, k) / factorial(k);
+  }
+
+  function modelJoint(maxGoals, lamH, lamA){
+    const ph = Array.from({length:maxGoals+1}, (_,h)=>poissonPmf(h, lamH));
+    const pa = Array.from({length:maxGoals+1}, (_,a)=>poissonPmf(a, lamA));
+    return {ph, pa};
+  }
+
+  function modelProbs1X2(maxGoals, lamH, lamA){
+    const {ph, pa} = modelJoint(maxGoals, lamH, lamA);
+    let pH=0, pD=0, pA=0;
+    for(let h=0; h<=maxGoals; h++){
+      for(let a=0; a<=maxGoals; a++){
+        const p = ph[h]*pa[a];
+        if(h>a) pH += p;
+        else if(h===a) pD += p;
+        else pA += p;
+      }
+    }
+    return {pH,pD,pA};
+  }
+
+  // Asian totals (O/U line can be x.0/x.25/x.5/x.75)
+  function asianTotalWinFractions(totalGoals, line){
+    const base = Math.floor(line);
+    const frac = +(line - base).toFixed(2);
+
+    function overWin0(tg, L){
+      if(tg > L) return 1;
+      if(tg === L) return 0; // push
+      return 0;
+    }
+    function underWin0(tg, L){
+      if(tg < L) return 1;
+      if(tg === L) return 0; // push
+      return 0;
+    }
+    function overWin05(tg, L){ return (tg >= L+1) ? 1 : 0; }
+    function underWin05(tg, L){ return (tg <= L) ? 1 : 0; }
+
+    if(frac === 0){
+      return {over: overWin0(totalGoals, base), under: underWin0(totalGoals, base)};
+    }
+    if(frac === 0.5){
+      return {over: overWin05(totalGoals, base), under: underWin05(totalGoals, base)};
+    }
+    if(frac === 0.25){
+      const over = 0.5*overWin0(totalGoals, base) + 0.5*overWin05(totalGoals, base);
+      const under = 0.5*underWin0(totalGoals, base) + 0.5*underWin05(totalGoals, base);
+      return {over, under};
+    }
+    if(frac === 0.75){
+      const over = 0.5*overWin05(totalGoals, base) + 0.5*overWin0(totalGoals, base+1);
+      const under = 0.5*underWin05(totalGoals, base) + 0.5*underWin0(totalGoals, base+1);
+      return {over, under};
+    }
+    return {over:0, under:0};
+  }
+
+  function modelProbsOU(maxGoals, lamH, lamA, ouLine){
+    const {ph, pa} = modelJoint(maxGoals, lamH, lamA);
+    let pOver=0, pUnder=0;
+    for(let h=0; h<=maxGoals; h++){
+      for(let a=0; a<=maxGoals; a++){
+        const p = ph[h]*pa[a];
+        const tg = h+a;
+        const w = asianTotalWinFractions(tg, ouLine);
+        pOver += p * w.over;
+        pUnder += p * w.under;
+      }
+    }
+    return {pOver, pUnder};
+  }
+
+  // Asian handicap
+  function asianHandicapWinFractions(goalDiff, lineHome){
+    const base = Math.floor(lineHome);
+    const frac = +(lineHome - base).toFixed(2);
+
+    function homeWinAt(line){
+      const x = goalDiff + line;
+      if(x > 0) return {home:1, away:0};
+      if(x === 0) return {home:0, away:0}; // push
+      return {home:0, away:1};
+    }
+    function homeWinAtHalf(line){
+      const x = goalDiff + line;
+      if(x > 0) return {home:1, away:0};
+      return {home:0, away:1};
+    }
+
+    if(frac === 0){
+      return homeWinAt(base);
+    }
+    if(frac === 0.5){
+      return homeWinAtHalf(base+0.5);
+    }
+    if(frac === 0.25){
+      const r0 = homeWinAt(base);
+      const r05 = homeWinAtHalf(base+0.5);
+      return {home: 0.5*r0.home + 0.5*r05.home, away: 0.5*r0.away + 0.5*r05.away};
+    }
+    if(frac === 0.75){
+      const r05 = homeWinAtHalf(base+0.5);
+      const r1 = homeWinAt(base+1);
+      return {home: 0.5*r05.home + 0.5*r1.home, away: 0.5*r05.away + 0.5*r1.away};
+    }
+    return {home:0, away:0};
+  }
+
+  function modelProbsAH(maxGoals, lamH, lamA, ahLineHome){
+    const {ph, pa} = modelJoint(maxGoals, lamH, lamA);
+    let pHome=0, pAway=0;
+    for(let h=0; h<=maxGoals; h++){
+      for(let a=0; a<=maxGoals; a++){
+        const p = ph[h]*pa[a];
+        const diff = h-a;
+        const w = asianHandicapWinFractions(diff, ahLineHome);
+        pHome += p * w.home;
+        pAway += p * w.away;
+      }
+    }
+    return {pAhHome: pHome, pAhAway: pAway};
+  }
+
+  function fmtPct(x){ return (x*100).toFixed(2) + "%"; }
+  function fmtNum(x){ return Number.isFinite(x) ? x.toFixed(4) : "-"; }
+
+  function buildMatrix(scores){
+    const head = $("matrixHead");
+    const body = $("matrixBody");
+    head.innerHTML = "";
+    body.innerHTML = "";
+    const trH = document.createElement("tr");
+    trH.innerHTML = `<th>主\\客</th>` + [0,1,2,3].map(a=>`<th>${a}</th>`).join("");
+    head.appendChild(trH);
+
+    for(let h=0; h<=3; h++){
+      const tr = document.createElement("tr");
+      let cells = `<th>${h}</th>`;
+      for(let a=0; a<=3; a++){
+        const p = scores.find(s => s.h===h && s.a===a).p;
+        cells += `<td>${fmtPct(p)}</td>`;
+      }
+      tr.innerHTML = cells;
+      body.appendChild(tr);
+    }
+  }
+
+  function buildRareList(scores){
+    const sorted = [...scores].sort((x,y)=>x.p - y.p);
+    const tb = $("rareList");
+    tb.innerHTML = "";
+    sorted.forEach((s, idx)=>{
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="right">${idx+1}</td>
+        <td>${s.h}-${s.a}</td>
+        <td>${fmtPct(s.p)}</td>
+      `;
+      tb.appendChild(tr);
+    });
+  }
+
+  function loss(lamH, lamA, t){
+    const maxGoals = 14;
+
+    const m1 = modelProbs1X2(maxGoals, lamH, lamA);
+    const mOU = modelProbsOU(maxGoals, lamH, lamA, t.ouLine);
+
+    const w1x2 = 1.0;
+    const wOU  = 1.0;
+    const wAH  = t.useAh ? 0.8 : 0.0;
+
+    let e =
+      w1x2*((m1.pH-t.pH)**2 + (m1.pD-t.pD)**2 + (m1.pA-t.pA)**2) +
+      wOU *((mOU.pOver-t.pOver)**2 + (mOU.pUnder-t.pUnder)**2);
+
+    if(t.useAh){
+      const mAH = modelProbsAH(maxGoals, lamH, lamA, t.ahLine);
+      e += wAH*((mAH.pAhHome - t.pAhHome)**2 + (mAH.pAhAway - t.pAhAway)**2);
+    }
+
+    const reg = 0.002*((lamH-1.6)**2 + (lamA-1.2)**2);
+    return e + reg;
+  }
+
+  function fitLambdas(target){
+    let best = {lamH:1.6, lamA:1.2, L:Infinity};
+
+    for(let lamH=0.2; lamH<=4.8; lamH+=0.1){
+      for(let lamA=0.2; lamA<=4.8; lamA+=0.1){
+        const L = loss(lamH, lamA, target);
+        if(L < best.L) best = {lamH, lamA, L};
+      }
+    }
+
+    let step = 0.05;
+    for(let iter=0; iter<6; iter++){
+      let improved = true;
+      while(improved){
+        improved = false;
+        const cands = [
+          [best.lamH+step, best.lamA], [best.lamH-step, best.lamA],
+          [best.lamH, best.lamA+step], [best.lamH, best.lamA-step],
+          [best.lamH+step, best.lamA+step], [best.lamH+step, best.lamA-step],
+          [best.lamH-step, best.lamA+step], [best.lamH-step, best.lamA-step],
+        ];
+        for(const [h,a] of cands){
+          if(h<0.05 || a<0.05 || h>7 || a>7) continue;
+          const L = loss(h,a,target);
+          if(L < best.L){
+            best = {lamH:h, lamA:a, L};
+            improved = true;
+          }
+        }
+      }
+      step *= 0.5;
+    }
+    return best;
+  }
+
+  function scoreProb(h, a, lamH, lamA){
+    return poissonPmf(h, lamH) * poissonPmf(a, lamA);
+  }
+
+  function validateQuarterStep(x){
+    const q = Math.round(x*4)/4;
+    return Math.abs(q - x) < 1e-6 ? q : null;
+  }
+
+  function run(){
+    clearMsg();
+
+    const oH = parseFloat($("oddsH").value);
+    const oD = parseFloat($("oddsD").value);
+    const oA = parseFloat($("oddsA").value);
+
+    const ouLineRaw = parseFloat($("ouLine").value);
+    const oOver = parseFloat($("oddsOver").value);
+    const oUnder = parseFloat($("oddsUnder").value);
+
+    const useAh = $("useAh").checked;
+
+    const baseInputs = [oH,oD,oA,ouLineRaw,oOver,oUnder];
+    if(baseInputs.some(x => !Number.isFinite(x))){
+      showMsg("请确认 1X2、大小球盘口与大小球赔率都已填写。");
+      return;
+    }
+    if([oH,oD,oA,oOver,oUnder].some(x => x <= 1.0001)){
+      showMsg("赔率请填写十进制且需 > 1.00。若为香港盘（0.96），请先 +1 变 1.96。");
+      return;
+    }
+
+    const ouLine = validateQuarterStep(ouLineRaw);
+    if(ouLine === null){
+      showMsg("大小球盘口请使用 0.25 的倍数（例：2.0/2.25/2.5/2.75/3.0）。");
+      return;
+    }
+
+    const [pH,pD,pA] = normalizeProbs([impliedProb(oH), impliedProb(oD), impliedProb(oA)]);
+    const [pOver,pUnder] = normalizeProbs([impliedProb(oOver), impliedProb(oUnder)]);
+
+    let ahLine = null, pAhHome=null, pAhAway=null;
+    if(useAh){
+      const ahLineRaw = parseFloat($("ahLine").value);
+      const oAhH = parseFloat($("oddsAhHome").value);
+      const oAhA = parseFloat($("oddsAhAway").value);
+
+      if([ahLineRaw,oAhH,oAhA].some(x => !Number.isFinite(x))){
+        showMsg("你勾选了让球盘口，请填写让球盘口与让球主/客赔率。");
+        return;
+      }
+      if([oAhH,oAhA].some(x => x <= 1.0001)){
+        showMsg("让球赔率请填写十进制且需 > 1.00（香港盘请先 +1）。");
+        return;
+      }
+
+      ahLine = validateQuarterStep(ahLineRaw);
+      if(ahLine === null){
+        showMsg("让球盘口请使用 0.25 的倍数（例：-1.5/-1.25/-1/-0.75/-0.5/0/+0.25）。");
+        return;
+      }
+
+      [pAhHome, pAhAway] = normalizeProbs([impliedProb(oAhH), impliedProb(oAhA)]);
+    }
+
+    // show targets
+    $("pH").textContent = fmtPct(pH);
+    $("pD").textContent = fmtPct(pD);
+    $("pA").textContent = fmtPct(pA);
+    $("pOver").textContent = fmtPct(pOver);
+    $("pUnder").textContent = fmtPct(pUnder);
+
+    $("ouLineShow").textContent =
+      ouLine.toFixed(2)
+        .replace(/\.00$/,".0")
+        .replace(/\.50$/,".5")
+        .replace(/\.25$/,".25")
+        .replace(/\.75$/,".75");
+
+    $("ahTargets").style.display = useAh ? "block" : "none";
+    if(useAh){
+      $("ahLineShow").textContent = (ahLine>=0?"+":"") + ahLine.toFixed(2).replace(/\.00$/,".0");
+      $("pAhHome").textContent = fmtPct(pAhHome);
+      $("pAhAway").textContent = fmtPct(pAhAway);
+    }
+
+    $("targetsBox").style.display = "block";
+
+    const target = {pH,pD,pA,pOver,pUnder,ouLine,useAh,ahLine,pAhHome,pAhAway};
+    const best = fitLambdas(target);
+
+    $("lamH").textContent = fmtNum(best.lamH);
+    $("lamA").textContent = fmtNum(best.lamA);
+    $("lamSum").textContent = fmtNum(best.lamH + best.lamA);
+    $("loss").textContent = best.L.toExponential(3);
+    $("kpiBox").style.display = "grid";
+
+    const scores = [];
+    for(let h=0; h<=3; h++){
+      for(let a=0; a<=3; a++){
+        scores.push({h,a,p:scoreProb(h,a,best.lamH,best.lamA)});
+      }
+    }
+
+    buildRareList(scores);
+    buildMatrix(scores);
+
+    $("statusPill").textContent = "已计算";
+  }
+
+  $("runBtn").addEventListener("click", run);
+
+  $("useAh").addEventListener("change", ()=>{
+    $("ahBox").style.display = $("useAh").checked ? "block" : "none";
+  });
+
+  $("demoBtn").addEventListener("click", ()=>{
+    // 你之前提供的示例
+    $("oddsH").value = 1.22;
+    $("oddsD").value = 5.75;
+    $("oddsA").value = 10.00;
+
+    $("ouLine").value = 3.0;
+    $("oddsOver").value = 1.82; // 大0.82 -> 1.82
+    $("oddsUnder").value = 1.90; // 小0.90 -> 1.90
+
+    $("useAh").checked = true;
+    $("ahBox").style.display = "block";
+    $("ahLine").value = -1.5;
+    $("oddsAhHome").value = 1.96; // 主0.96 -> 1.96
+    $("oddsAhAway").value = 1.82; // 客0.82 -> 1.82
+
+    $("statusPill").textContent = "未计算";
+    $("kpiBox").style.display = "none";
+    $("targetsBox").style.display = "none";
+    $("rareList").innerHTML = `<tr><td colspan="3" class="muted">请先计算</td></tr>`;
+    $("matrixHead").innerHTML = `<tr><th>主\\客</th><th>0</th><th>1</th><th>2</th><th>3</th></tr>`;
+    $("matrixBody").innerHTML = `<tr><td colspan="5" class="muted">请先计算</td></tr>`;
+  });
+
+  // init table
+  $("matrixHead").innerHTML = `<tr><th>主\\客</th><th>0</th><th>1</th><th>2</th><th>3</th></tr>`;
+  $("matrixBody").innerHTML = `<tr><td colspan="5" class="muted">请先计算</td></tr>`;
+})();
+</script>
+</body>
+</html>
